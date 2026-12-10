@@ -863,6 +863,35 @@ class PolicyInference:
         self.last_action = action.copy()
         return action
 
+    def reset_to_origin(self, spawn_qpos):
+        """Restore the simulation pose without rewinding the recording clock."""
+        sim_time = self.data.time
+        mujoco.mj_resetData(self.model, self.data)
+        self.data.time = sim_time
+        self.data.qpos[:] = spawn_qpos
+        self.head_mode = self.body_pose_mode = False
+        self.head_offset.fill(0)
+        self.body_cmd.fill(0)
+        self.ground_pick_mode = self.sit_mode = self.slope_mode = False
+        self.ground_pick_phase = self.behavior_time_left = 0.0
+        self.behavior_mode = None
+        if self.standing_session:
+            self.current_policy, self.ort_session = "standing", self.standing_session
+        elif self.walking_session:
+            self.current_policy, self.ort_session = "walking", self.walking_session
+        else:
+            self.current_policy, self.ort_session = "sit", self.sit_session
+        self.set_vel_cmd()
+        self.last_action.fill(0)
+        if self.use_delay:
+            for action in self.action_buffer:
+                action.fill(0)
+            self.buffer_index = 0
+        if self.bam_ctrl is not None:
+            self.bam_ctrl.reset(self.data.qpos)
+        self.set_position_targets(self.default_pose)
+        mujoco.mj_forward(self.model, self.data)
+
     def apply_action(self, action):
         """Apply action to MuJoCo controls with optional delay."""
         if self.use_delay:
@@ -1385,6 +1414,7 @@ def main():
         bam_ctrl.reset(data.qpos)   # clears voltage-drop state, q_target = current qpos
     policy.set_position_targets(policy.default_pose)
     mujoco.mj_forward(model, data)
+    spawn_qpos = data.qpos.copy()
 
     # Verify observation size
     test_obs = policy.get_observations()
@@ -1488,7 +1518,7 @@ def main():
     quit_requested = False
 
     def handle_key(key):
-        nonlocal policy_enabled, quit_requested
+        nonlocal policy_enabled, quit_requested, odom_compare
         try:
             if key == "up":
                 if policy.head_mode:
@@ -1543,6 +1573,12 @@ def main():
                     print("Body pose cmd reset to zero")
                 else:
                     policy.set_vel_cmd(0.0, 0.0, 0.0)
+            elif key == "o":
+                policy.reset_to_origin(spawn_qpos)
+                vel_history.clear()
+                if odom_compare is not None:
+                    odom_compare = OdomCompare(model, load_odom_anchor_sets())
+                print("Returned to origin (motion commands cleared)")
             elif key == "t":
                 # Toggle policy inference on/off. When OFF the controller stops
                 # querying the ONNX policy and the motors hold the last applied
@@ -1626,6 +1662,7 @@ def main():
     print("  R:                roulade / forward roll (requires --roulade)")
     print(f"  P:                random push (trunk vel = {PUSH_MAX:.1f} m/s in random direction)")
     print("  Q:                quit")
+    print("  O:                return to the start pose at the origin and stop")
     print("  [ Body pose mode — press B to toggle ]")
     print(f"  UP/DOWN arrow:    Δz ±10mm  (max ±{BODY_CMD_MAX_Z*1000:.0f}mm)")
     print(f"  LEFT/RIGHT arrow: Δpitch ±10°  (max ±{math.degrees(BODY_CMD_MAX_ANGLE):.0f}°)")

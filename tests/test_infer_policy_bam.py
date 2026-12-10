@@ -44,6 +44,29 @@ def test_cpu_bam_constants_mirror_training_cfg(ip):
     assert ip.BAM_STIFF_SOLIMP_FRICTION == BamActuator._STIFF_SOLIMP_FRICTION
 
 
+def test_origin_restores_pose_and_cancels_walking(ip, bam_sim, monkeypatch):
+    from unittest.mock import MagicMock
+
+    _, _, model, data, ctrl, _ = bam_sim
+    monkeypatch.setattr(ip.ort, "InferenceSession", lambda path: MagicMock())
+    policy = ip.PolicyInference(model, data, "walk", standing_onnx_path="stand",
+                                bam_ctrl=ctrl, delay_max_lag=2, new_cmd_obs=True)
+    spawn = data.qpos.copy()
+    policy.set_vel_cmd(0.3)
+    policy.apply_action(np.ones(model.nu))
+    policy.head_offset[:] = 0.1
+    data.qpos[:2] += [2, 1]
+    data.qvel[:] = 0.5
+    clock = data.time
+
+    policy.reset_to_origin(spawn)
+
+    np.testing.assert_array_equal(data.qpos, spawn)
+    assert data.time == clock and not data.qvel.any()
+    assert policy.ort_session is policy.standing_session
+    assert not policy.command.any() and not np.any(policy.action_buffer)
+
+
 @pytest.fixture(scope="module")
 def bam_sim(ip):
     bam_model = ip.load_bam_model(ip.BAM_KP_FW, 7.4, ip.BAM_MAX_CURRENT)
