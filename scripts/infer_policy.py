@@ -1642,6 +1642,9 @@ def main():
 
     with TerminalInput() as term, \
          mujoco.viewer.launch_passive(model, data, show_left_ui=False, show_right_ui=False) as viewer:
+        with viewer.lock():
+            viewer.cam.trackbodyid = policy.trunk_base_id
+            viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
         odom_overlay = OdomAnchorOverlay(model, load_odom_anchor_sets(args.odom_anchor_points)) \
             if args.odom_anchor_points else None
         odom_compare = OdomCompare(model, load_odom_anchor_sets()) if args.odom_compare else None
